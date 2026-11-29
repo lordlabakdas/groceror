@@ -13,6 +13,7 @@ from tests.integration.helpers import (
     _headers,
     _login,
     _otp_and_verify,
+    _ensure_registered,
     _register,
     OTHER_PHONE,
     PASSWORD,
@@ -24,14 +25,14 @@ from tests.integration.helpers import (
 @pytest.fixture(scope="module")
 def user_token():
     _otp_and_verify(USER_PHONE)
-    _register(USER_PHONE, "user")
+    _ensure_registered(USER_PHONE, "user")
     return _login(USER_PHONE)
 
 
 @pytest.fixture(scope="module")
 def store_token():
     _otp_and_verify(STORE_PHONE)
-    _register(STORE_PHONE, "store")
+    _ensure_registered(STORE_PHONE, "store")
     return _login(STORE_PHONE)
 
 

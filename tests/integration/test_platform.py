@@ -79,9 +79,9 @@ class TestAuth:
         )
         assert r.status_code == 429
 
-    def test_new_otp_grants_fresh_attempt_budget(self):
-        """A freshly requested OTP isn't blocked by a prior lockout against
-        an earlier code for the same phone."""
+    def test_cannot_request_new_otp_while_locked_out(self):
+        """Asking for a fresh code must not clear a lockout, or a locked-out
+        attacker could request a new OTP and get another 5 guesses forever."""
         phone = "+19990000093"
         client.post("/user/send-otp", json={"phone": phone})
         for _ in range(auth_helper.MAX_OTP_ATTEMPTS):
@@ -89,10 +89,8 @@ class TestAuth:
         r = client.post("/user/verify-otp", json={"phone": phone, "otp": "000000"})
         assert r.status_code == 429
 
-        client.post("/user/send-otp", json={"phone": phone})
-        otp = get_test_otp(phone)
-        r = client.post("/user/verify-otp", json={"phone": phone, "otp": otp})
-        assert r.status_code == 200
+        r = client.post("/user/send-otp", json={"phone": phone})
+        assert r.status_code == 429
 
     def test_register_without_otp_fails(self):
         """Phone that has never called send-otp cannot register."""
@@ -187,6 +185,15 @@ class TestAuth:
 
         r = client.post("/user/login", json={"phone": USER_PHONE, "password": PASSWORD})
         assert r.status_code == 401
+
+        # USER_PHONE is shared by every integration module (module-scoped
+        # fixtures log in with PASSWORD), so put it back.
+        r = client.put(
+            "/user/change-password",
+            json={"new_password": PASSWORD},
+            headers=_headers(user_token),
+        )
+        assert r.status_code == 200
 
     def test_protected_endpoint_requires_token(self):
         r = client.get("/user/refresh-token")

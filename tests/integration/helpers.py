@@ -34,11 +34,17 @@ def _otp_and_verify(phone: str) -> None:
 
 
 def _register(phone: str, entity_type: str) -> None:
+    """Register an account, tolerating one an earlier test module already
+    created for the same phone (re-registering an existing account is a 409
+    since the register guard landed; the DB is shared for the whole session)."""
     r = client.post(
         "/user/register",
         json={"phone": phone, "entity_type": entity_type, "password": PASSWORD},
     )
-    assert r.status_code == 200, r.text
+    assert r.status_code in (200, 409), r.text
+
+
+_ensure_registered = _register
 
 
 def _login(phone: str) -> str:

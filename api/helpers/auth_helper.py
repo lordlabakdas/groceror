@@ -1,6 +1,6 @@
 import json
 import os
-import random
+import secrets
 import string
 import urllib.parse
 import urllib.request
@@ -41,6 +41,11 @@ def register(register_payload: dict):
         raise ValueError("User not found")
     if not user_by_phone.is_phone_verified:
         raise ValueError("Phone number not verified")
+    if user_by_phone.password:
+        # Already registered. A fresh OTP must not let anyone overwrite the
+        # password/entity_type of an existing account — password recovery
+        # goes through /user/reset-password.
+        raise ValueError("Account already registered")
 
     user = user_by_phone
     user.entity_type = register_payload["entity_type"].value
@@ -206,29 +211,82 @@ class OtpLockedError(Exception):
     issued OTP to MAX_OTP_ATTEMPTS instead."""
 
 
+class OtpRateLimitedError(Exception):
+    """Raised by send_otp() when a phone requests codes too fast."""
+
+
+# send-otp throttle: one code per cooldown, and a cap per rolling hour. Bounds
+# SMS cost/harassment per phone number.
+OTP_SEND_COOLDOWN_SECONDS = 60
+OTP_SENDS_PER_HOUR = 5
+
+# Password-login lockout, same shape as the OTP one.
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_LOCKOUT_MINUTES = 15
+
+
+class LoginLockedError(Exception):
+    """Raised by check_login_not_locked() while a phone is locked out."""
+
+
 def generate_otp(length: int = 6) -> str:
-    """Generate a random OTP of specified length."""
-    return ''.join(random.choices(string.digits, k=length))
+    """Generate a cryptographically random OTP of specified length."""
+    return "".join(secrets.choice(string.digits) for _ in range(length))
+
+
+def _enforce_send_limits(record: PhoneVerification, now: datetime) -> None:
+    # A locked phone can't be un-locked by asking for a new code, otherwise
+    # request-new-OTP would hand an attacker an endless supply of guesses.
+    if record.otp_locked_until and now < record.otp_locked_until:
+        raise OtpLockedError(
+            f"Too many incorrect attempts. Try again after "
+            f"{record.otp_locked_until.isoformat()}."
+        )
+    if record.otp_last_sent_at and (
+        now - record.otp_last_sent_at
+    ) < timedelta(seconds=OTP_SEND_COOLDOWN_SECONDS):
+        raise OtpRateLimitedError(
+            f"Please wait {OTP_SEND_COOLDOWN_SECONDS} seconds before requesting another code."
+        )
+    if (
+        not record.otp_send_window_start
+        or now - record.otp_send_window_start >= timedelta(hours=1)
+    ):
+        record.otp_send_window_start = now
+        record.otp_send_count = 0
+    if record.otp_send_count >= OTP_SENDS_PER_HOUR:
+        raise OtpRateLimitedError("Too many code requests. Try again later.")
+    record.otp_send_count += 1
+    record.otp_last_sent_at = now
 
 
 def send_otp(phone: str) -> str:
-    """Generate and store OTP for the given phone number."""
+    """Generate and store OTP for the given phone number.
+
+    Raises OtpLockedError / OtpRateLimitedError if the phone is locked out or
+    requesting codes too fast."""
+    now = datetime.utcnow()
     otp = generate_otp(6)
-    expires_at = datetime.utcnow() + timedelta(minutes=10)
+    expires_at = now + timedelta(minutes=10)
 
     user = db_session.exec(
         select(PhoneVerification).where(PhoneVerification.phone == phone)
     ).first()
 
     if user:
+        _enforce_send_limits(user, now)
         user.otp = otp
         user.otp_expires_at = expires_at
-        user.is_phone_verified = False
+        # Only an account that never finished registering gets its verified
+        # flag reset. Flipping it on an already-registered account would let
+        # a stranger who knows the number mutate that account's state.
+        if not user.password:
+            user.is_phone_verified = False
         # A freshly issued code gets its own fresh attempt budget — the
         # lockout guards a specific OTP from being brute-forced, not the
-        # phone number permanently.
+        # phone number permanently (and _enforce_send_limits has already
+        # refused to get here while locked).
         user.otp_attempts = 0
-        user.otp_locked_until = None
     else:
         user = PhoneVerification(
             phone=phone,
@@ -237,6 +295,9 @@ def send_otp(phone: str) -> str:
             is_phone_verified=False,
             password="",
             entity_type="user",
+            otp_last_sent_at=now,
+            otp_send_window_start=now,
+            otp_send_count=1,
         )
         db_session.add(user)
 
@@ -244,6 +305,30 @@ def send_otp(phone: str) -> str:
 
     send_sms(phone, f"Your Groceror OTP is: {otp}. Valid for 10 minutes.")
     return otp
+
+
+def check_login_not_locked(user: Optional[PhoneVerification]) -> None:
+    if user and user.login_locked_until and datetime.utcnow() < user.login_locked_until:
+        raise LoginLockedError(
+            f"Too many failed logins. Try again after {user.login_locked_until.isoformat()}."
+        )
+
+
+def record_login_result(user: Optional[PhoneVerification], success: bool) -> None:
+    """Track consecutive failed password logins; lock after MAX_LOGIN_ATTEMPTS."""
+    if not user:
+        return
+    if success:
+        if user.login_attempts or user.login_locked_until:
+            user.login_attempts = 0
+            user.login_locked_until = None
+            db_session.commit()
+        return
+    user.login_attempts = (user.login_attempts or 0) + 1
+    if user.login_attempts >= MAX_LOGIN_ATTEMPTS:
+        user.login_locked_until = datetime.utcnow() + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)
+        user.login_attempts = 0
+    db_session.commit()
 
 
 def send_sms(phone: str, message: str) -> None:

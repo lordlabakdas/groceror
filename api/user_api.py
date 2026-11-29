@@ -64,6 +64,8 @@ async def send_otp(payload: SendOTPPayload):
     try:
         auth_helper.send_otp(phone=payload.phone)
         return {"message": f"OTP sent successfully to {payload.phone}"}
+    except (auth_helper.OtpLockedError, auth_helper.OtpRateLimitedError) as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
     except Exception as e:
         logger.exception(f"Error sending OTP: {e}")
         raise HTTPException(
@@ -150,6 +152,11 @@ async def register(registration_payload: RegistrationPayload):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Phone number not verified. Please verify your phone number first.",
             )
+        elif "Account already registered" in str(e):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account already registered. Log in or reset your password.",
+            )
         elif "User with this email already exists" in str(e):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -212,9 +219,16 @@ async def login(login_payload: LoginPayload):
     logger.info(f"Logging in user with phone: {login_payload.phone}")
 
     user = auth_helper.get_user_by_phone(phone=login_payload.phone)
-    if not user or not auth_helper.verify_password(
+    try:
+        auth_helper.check_login_not_locked(user)
+    except auth_helper.LoginLockedError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
+    # An unregistered phone has password == "" which is not a valid hash.
+    password_ok = bool(user and user.password) and auth_helper.verify_password(
         login_payload.password, user.password
-    ):
+    )
+    auth_helper.record_login_result(user, password_ok)
+    if not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",

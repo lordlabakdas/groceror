@@ -91,6 +91,7 @@ No new failure modes beyond what `GET /loyalty/balance` already has (auth-requir
 
 ## 8. Out of Scope (this version)
 
+- Gating point/coupon grants on payment confirmation — orders are unpaid until real payments ship, so points and coupon uses are granted at order creation; see ARCHITECTURE.md "Payments (deferred)"
 - Free delivery perk — no delivery-fee system exists yet; deferred until that's built
 - Early access to flash sales — needs a schema change (`FlashSale.early_access_at` or similar) plus tier-gating in `flash_sale_api.py`
 - Rewards catalog (redeem points for specific items/perks instead of $ off)

@@ -187,6 +187,7 @@ Implemented 2026-08-19, on branch `feat/delivery-dispatch` in both repos (worktr
 
 ## 8. Out of Scope (this version)
 
+- Collecting the delivery fee — the fee is quoted and added to the order total, but no payment is taken for it while order payments are deferred (see ARCHITECTURE.md "Payments (deferred)")
 - Delivery fee markup — pass-through only for v1 (`GROCEROR_CONTEXT.md` §10); revisit once there's real usage data
 - Automatic dispatch on order-ready — manual "Request Delivery" only
 - Live map tracking UI — `tracking_url` (if the vendor provides one) is surfaced as a plain link, no embedded map

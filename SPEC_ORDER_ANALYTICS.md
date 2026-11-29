@@ -405,6 +405,7 @@ ANALYTICS_API_PORT=8001
 
 ## 11. Out of Scope
 
+- Revenue accuracy — order totals are not collected revenue while payments are deferred; treat as "order value" (see ARCHITECTURE.md "Payments (deferred)")
 - Authentication on the `groceror-orders` analytics API (first iteration: internal only)
 - Historical backfill of existing PostgreSQL orders into MongoDB
 - Real-time streaming / WebSocket push of analytics

@@ -43,6 +43,24 @@ graph TD
 
 Two entity roles share one auth table: `PhoneVerification` (phone, password hash, `entity_type` = `"user"` or `"store"`) is the login identity; `User` and `Store` each hold a `entity_id` foreign key back to it and carry the role-specific profile fields. Everything else — `Inventory`, `Order`/`OrderItem`, `Coupon`, `LoyaltyAccount`/`LoyaltyTransaction`, `Cart`/`CartItem`, and the various engagement tables (wishlist, reviews, alerts, flash sales, disputes) — hangs off a `Store` and/or `User`.
 
+## Payments (deferred)
+
+Order payment is intentionally not implemented until the app goes live. Today `OrderService.create_order` writes the order as `confirmed` and immediately decrements stock, awards loyalty points, increments coupon use, emails the shopper, and (in `api/order_api.py`) notifies the store over SSE. The checkout drawer in groceror-fe is an explicitly labelled demo (test card, demo OTP, "no charge"). Razorpay exists only for store subscriptions (`engine/billing`), which are also unenforced (`SUBSCRIPTION_ENFORCEMENT_ENABLED = False`).
+
+Consequences until then:
+
+- Points and coupons can be farmed with fake orders; fine for a demo, not for real users.
+- Stores receive unpaid orders; the delivery fee is quoted but never collected.
+- Analytics totals are order value, not revenue.
+
+Planned design, for when this is picked up (write `SPEC_ORDER_PAYMENTS.md` first):
+
+1. `engine/payments/` provider Protocol + fake + Razorpay, mirroring `engine/billing` and `engine/delivery`.
+2. New order status `pending_payment` (`-> confirmed | cancelled | expired`); a `Payment` table; reuse the 20-minute `InventoryReservation` hold, with a sweep that cancels and restocks unpaid orders.
+3. Move points award, coupon increment, email and the store SSE push out of `create_order` into a single finalize step that runs on payment success (client confirm endpoint plus a signature-verified, idempotent webhook as source of truth).
+4. Refund on store-side cancel inside `_cancel_order`.
+5. Open decisions: currency (subscriptions use paise, order emails say `$`), store payout model (Razorpay Route vs manual), payment methods (COD?), refund policy for disputes.
+
 ## Feature specs
 
 Larger features get a design doc before implementation — see [SPEC_ORDER_ANALYTICS.md](SPEC_ORDER_ANALYTICS.md) and [SPEC_REWARDS_PROGRAM.md](SPEC_REWARDS_PROGRAM.md).
